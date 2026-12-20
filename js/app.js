@@ -88,6 +88,19 @@
       cheerDate: null, // 5분 격려를 보여 준 날짜
     };
   }
+  // '다시 배울 한자'는 지금 급수를 공부하는 동안(study)에만 쓰여요.
+  // 예전에는 학습 중 새로고침 등으로 급수 시험 단계로 넘어간 뒤에도 남아 있다가,
+  // 급수를 통과한 다음 급수에서 지난 급수의 한자가 '오늘의 한자'로 다시 나왔어요. 그런 기록을 고쳐요.
+  function cleanRedo(st) {
+    if (!Array.isArray(st.redo) || !st.redo.length) return false;
+    const g = GRADES[st.gradeIdx];
+    const keep = st.phase === 'study' && g
+      ? st.redo.filter((r, k, a) => r && r.idx >= g.start && r.idx < g.end && a.findIndex((x) => x && x.idx === r.idx) === k)
+      : [];
+    if (keep.length === st.redo.length) return false;
+    st.redo = keep;
+    return true;
+  }
   function users() {
     try { return JSON.parse(lsGet(USERS_KEY)) || []; } catch (e) { return []; }
   }
@@ -97,6 +110,7 @@
       if (raw) {
         const st = Object.assign(blankState(), JSON.parse(raw));
         if (!JSON.parse(raw).phase) Object.assign(st, { phase: 'level', gradeIdx: 0, queue: [] }); // 예전 기록은 레벨테스트부터
+        cleanRedo(st);
         return st;
       }
     } catch (e) { /* 새로 시작 */ }
@@ -246,6 +260,7 @@
   function nextNewIdx() {
     if (S.phase !== 'study') return null;
     const ds = fmt(today());
+    cleanRedo(S);
     const redo = (S.redo || []).find((r) => r.date < ds);
     if (redo) return redo.idx;
     const i = S.queue.find((x) => !S.learned[x]);
@@ -279,7 +294,9 @@
   function syncPhase() {
     // 예전에 선생님 인정으로 100점이 되었는데 넘어가지 못한 기록도 고쳐요
     if (checkExamPass(S)) save();
-    if (S.phase === 'study' && !queueLeft() && !(session && session.type !== 'review')) {
+    // 학습 중에 새로고침하거나 나갔다 와서 session이 없어도, 하다 만 학습(1단계에서 이미 '배움'으로 기록)이
+    // 있으면 끝날 때까지 기다려요. 확인하기·어휘 탐정을 틀리면 그 한자를 다시 배워야 하니까요.
+    if (S.phase === 'study' && !queueLeft() && !(session && session.type !== 'review') && !storedSession('lesson') && !storedSession('extra')) {
       S.phase = 'exam';
       save();
     }
@@ -661,7 +678,7 @@
     if (['lesson', 'extra'].includes(session.type) && session.plan.newIdx !== null && session.plan.newIdx !== undefined) {
       const i = session.plan.newIdx;
       S.redo = (S.redo || []).filter((r) => r.idx !== i);
-      if (session.failed) S.redo.push({ idx: i, date: session.date });
+      if (session.failed && S.phase === 'study') S.redo.push({ idx: i, date: session.date });
     }
     if (session.type === 'lesson') {
       const e = S.log[session.date] || Object.assign({}, session.plan);
@@ -2478,6 +2495,7 @@
     st.relearn = [];
     if (st.test && st.test.grade === g.id) st.test = null;
     st.retest = [];
+    st.redo = [];
     st.phase = st.gradeIdx >= GRADES.length ? 'done' : 'level';
   }
   // 마지막 급수 시험에서 아직 인정받지 못한 틀린 한자 수
