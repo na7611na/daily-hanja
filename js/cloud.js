@@ -126,6 +126,8 @@
     let changed = false;
     const seen = new Set();
     let token = '';
+    // 선생님 비밀번호는 학생 목록과 함께 받아 와요(느린 인터넷에서 기다리는 시간을 줄여요).
+    const teacher = syncTeacher().catch((e) => { console.warn('선생님 비밀번호를 받아 오지 못했어요', e); return false; });
     do {
       const page = await request(`${BASE}/students?${KEY}&pageSize=300${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`);
       ((page && page.documents) || []).forEach((doc) => {
@@ -138,7 +140,7 @@
     } while (token);
     // 이 기기에만 있는 학생(예전 기록)은 서버로 올립니다.
     json(USERS_KEY, []).filter((n) => !seen.has(n)).forEach((n) => pushStudent(n));
-    if (await syncTeacher()) changed = true;
+    if (await teacher) changed = true;
     return changed;
   }
 
@@ -170,6 +172,7 @@
   }
   const writing = {}; // 이름 → 진행 중인 저장 (한 학생의 저장은 차례대로)
   const conflictListeners = [];
+  const savedListeners = [];
   function flush() {
     clearTimeout(timer);
     if (!db) return;
@@ -179,6 +182,7 @@
     waiting.clear();
   }
   async function writeStudent(name) {
+    const startedAt = Date.now(); // 이 시각까지 기기에 있던 내용을 저장해요
     const pw = json(PW_KEY, {})[name];
     const live = json(USERS_KEY, []).includes(name) && pw;
     const data = live
@@ -189,6 +193,7 @@
     try {
       const r = await setDoc(studentPath(name), data, cond);
       if (r && r.updateTime) seenSet(name, r.updateTime);
+      savedListeners.forEach((f) => f(name, startedAt));
     } catch (e) {
       if (!e.conflict) {
         // 인터넷이 잠깐 끊긴 것: 조금 뒤에 다시 저장해요.
@@ -243,6 +248,7 @@
     pullAll: safe(pullAll),
     pullOne: safe(pullOne),
     onConflict: (f) => conflictListeners.push(f),
+    onSaved: (f) => savedListeners.push(f),
     changed,
     flush,
   };
