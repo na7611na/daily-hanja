@@ -111,6 +111,8 @@
         const st = Object.assign(blankState(), JSON.parse(raw));
         if (!JSON.parse(raw).phase) Object.assign(st, { phase: 'level', gradeIdx: 0, queue: [] }); // 예전 기록은 레벨테스트부터
         cleanRedo(st);
+        // 준비된 급수를 모두 통과했던 학생은 새 급수가 들어오면 그 급수의 레벨테스트부터 이어서 해요.
+        if (st.phase === 'done' && st.gradeIdx < GRADES.length) st.phase = 'level';
         return st;
       }
     } catch (e) { /* 새로 시작 */ }
