@@ -639,7 +639,7 @@ ol.plain li { margin: 4px 0; }
 .time-box .cheer { margin-top: 6px; font-weight: 700; color: var(--accent-dark); }
 .time-box .cheer.more { color: var(--s2, var(--accent-dark)); }
 .cheer-toast {
-  position: fixed; left: 50%; top: 72px; transform: translateX(-50%); z-index: 50; width: min(92vw, 420px);
+  position: fixed; left: 50%; top: 72px; transform: translateX(-50%); z-index: 50; width: min(92vw, 420px); pointer-events: none;
   display: flex; gap: 10px; align-items: center; padding: 14px 18px; border-radius: 20px;
   background: var(--paper); border: 2px solid var(--accent); box-shadow: 0 8px 24px rgba(0,0,0,.15);
   font-size: 17px; font-weight: 700; color: var(--ink); animation: cheer-in .4s ease-out;

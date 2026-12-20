@@ -56,7 +56,7 @@
 
   /* ================= 저장 (학생별) ================= */
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  const cloud = window.Cloud || { on: false, pullAll: async () => false, pullOne: async () => false, onConflict() {}, changed() {}, flush() {} };
+  const cloud = window.Cloud || { on: false, pullAll: async () => false, pullOne: async () => false, onConflict() {}, onSaved() {}, changed() {}, flush() {} };
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 무시 */ } cloud.changed(k); }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { /* 무시 */ } cloud.changed(k); }
 
@@ -104,12 +104,26 @@
   function users() {
     try { return JSON.parse(lsGet(USERS_KEY)) || []; } catch (e) { return []; }
   }
+  // 깨지거나 모양이 다른 기록(빈 값, 배열 자리에 다른 값 등)은 처음 값으로 바꿔서 화면이 멈추지 않게 해요.
+  function fixTypes(st) {
+    const blank = blankState();
+    Object.keys(blank).forEach((k) => {
+      const d = blank[k];
+      if (Array.isArray(d)) { if (!Array.isArray(st[k])) st[k] = d; }
+      else if (d && typeof d === 'object' && (!st[k] || typeof st[k] !== 'object' || Array.isArray(st[k]))) st[k] = d;
+    });
+    if (st.redo !== undefined && !Array.isArray(st.redo)) st.redo = [];
+    if (st.test && (typeof st.test !== 'object' || !Array.isArray(st.test.items))) st.test = null;
+    if (!Number.isInteger(st.gradeIdx) || st.gradeIdx < 0 || st.gradeIdx > GRADES.length) Object.assign(st, { gradeIdx: 0, phase: 'level' });
+    if (!['level', 'study', 'exam', 'relearn', 'done'].includes(st.phase)) st.phase = 'level';
+  }
   function loadState(name) {
     try {
       const raw = lsGet(stateKey(name));
       if (raw) {
         const st = Object.assign(blankState(), JSON.parse(raw));
         if (!JSON.parse(raw).phase) Object.assign(st, { phase: 'level', gradeIdx: 0, queue: [] }); // 예전 기록은 레벨테스트부터
+        fixTypes(st);
         cleanRedo(st);
         // 준비된 급수를 모두 통과했던 학생은 새 급수가 들어오면 그 급수의 레벨테스트부터 이어서 해요.
         if (st.phase === 'done' && st.gradeIdx < GRADES.length) st.phase = 'level';
@@ -392,9 +406,18 @@
     return stems;
   }
   function meaningOk(c, ans) {
-    const a = norm((ans || '').trim().split(/\s+/)[0]);
-    if (!a) return false;
-    return c.meanings.some((m) => a === m || meaningStems(m).some((st) => a === st + '다'));
+    const raw = (ans || '').trim();
+    const first = norm(raw.split(/\s+/)[0]);
+    if (!first) return false;
+    // '물 끓는 김', '고기 잡을'처럼 띄어 쓴 훈은 띄어쓰기와 상관없이 통째로 맞춰 봐요.
+    // '더할 가', '물 끓는 김 기'처럼 음까지 함께 써도 앞의 훈으로 맞춰 봐요.
+    const whole = norm(raw);
+    const cands = new Set([first, whole]);
+    c.sounds.forEach((s) => [s, dueum(s)].forEach((x) => { if (whole.length > x.length && whole.endsWith(x)) cands.add(whole.slice(0, -x.length)); }));
+    return c.meanings.some((m) => {
+      const nm = norm(m);
+      return [...cands].some((a) => a === nm || meaningStems(nm).some((st) => a === st + '다'));
+    });
   }
 
   /* ================= 어휘 도우미 ================= */
@@ -582,10 +605,13 @@
     try { localStorage.setItem(sessKey(), JSON.stringify(Object.assign({}, session, { savedOn: fmt(today()) }))); } catch (e) { /* 무시 */ }
   }
   function dropSession() { try { localStorage.removeItem(sessKey()); } catch (e) { /* 무시 */ } }
+  const STEP_KINDS = ['learn', 'match', 'cloze', 'check', 'write', 'infer', 'pick', 'weekIntro', 'weekSummary', 'done'];
   function storedSession(type) {
     let s = null;
     try { s = JSON.parse(localStorage.getItem(sessKey())); } catch (e) { s = null; }
     if (!s || s.type !== type || s.savedOn !== fmt(today()) || !Array.isArray(s.steps) || !s.steps[s.i] || s.steps[s.i].kind === 'done') return null;
+    // 깨진 단계가 섞여 있으면 새로 만들어요
+    if (!Number.isInteger(s.i) || s.steps.some((st) => !st || typeof st !== 'object' || !STEP_KINDS.includes(st.kind) || (st.idx !== undefined && !C(st.idx)))) return null;
     // 읽어 주던 중이거나 막대가 채워지던 중이었으면 그 단계를 다시 할 수 있게 풀어 줘요
     s.steps.forEach((st) => {
       if (st.reading !== undefined) st.reading = null;
@@ -679,6 +705,8 @@
     const quiz = { correct: session.correct, total: session.total };
     if (['lesson', 'extra'].includes(session.type) && session.plan.newIdx !== null && session.plan.newIdx !== undefined) {
       const i = session.plan.newIdx;
+      // 1단계에서 남긴 '배움' 기록이 다른 기기의 기록과 부딪혀 사라졌으면 다시 남겨요.
+      if (S.learned[i] !== session.date) commitLearn(i);
       S.redo = (S.redo || []).filter((r) => r.idx !== i);
       if (session.failed && S.phase === 'study') S.redo.push({ idx: i, date: session.date });
     }
@@ -711,7 +739,11 @@
     if (ok) { session.correct++; removeMissed(i); } else addMissed(i);
     // 새로 배우는 한자의 확인하기·어휘 탐정을 틀리면 그 한자는 다음 학습일에 다시 배워요.
     const st = session.steps[session.i];
-    if (!ok && session.plan && i === session.plan.newIdx && (st.kind === 'check' || st.kind === 'infer')) session.failed = true;
+    if (!ok && session.plan && i === session.plan.newIdx && (st.kind === 'check' || st.kind === 'infer')) {
+      session.failed = true;
+      // 학습을 끝까지 하지 않고 나가도 다시 배우도록 틀린 바로 그때 적어 둬요.
+      if (['lesson', 'extra'].includes(session.type) && S.phase === 'study') S.redo = (S.redo || []).filter((r) => r.idx !== i).concat([{ idx: i, date: session.date }]);
+    }
     if (!ok && session.type === 'relearn' && (st.kind === 'check' || st.kind === 'infer')) session.failedIdx = [...new Set((session.failedIdx || []).concat([i]))];
     save();
   }
@@ -2847,6 +2879,19 @@
     w.document.close();
   }
   const PHASE_NAME = { level: '레벨테스트', study: '공부 중', exam: '시험 볼 차례', relearn: '다시 보기', done: '모두 통과' };
+  // 선생님이 바꾼 학생 기록(인정·비밀번호·삭제)은 서버에 저장될 때까지 기억해 둬요.
+  // 그 학생이 다른 기기에서 공부하고 있어 저장이 부딪히면, 서버 기록을 받아 온 뒤 다시 적용해요.
+  const teacherOps = {};
+  function teacherDo(n, op) {
+    (teacherOps[n] = teacherOps[n] || []).push({ op, at: Date.now() });
+    op();
+  }
+  function redoTeacherOps(n) { (teacherOps[n] || []).forEach((o) => o.op()); }
+  cloud.onSaved((n, startedAt) => {
+    if (!teacherOps[n]) return;
+    teacherOps[n] = teacherOps[n].filter((o) => o.at >= startedAt);
+    if (!teacherOps[n].length) delete teacherOps[n];
+  });
   function renderTeacher() {
     setTab('settings');
     if (!user) document.body.classList.add('logged-out');
@@ -3034,23 +3079,34 @@
     }));
     $app.querySelectorAll('[data-unacc]').forEach((b) => b.addEventListener('click', () => {
       const n = b.dataset.st;
-      const st = n === user ? S : loadState(n);
-      const a = st.activity[+b.dataset.unacc];
-      if (!a || a.type !== 'accept') return;
-      const what = a.kind === 'level' ? '아는 한자에서 빼고 공부할 한자에 넣어요' : '틀린 답으로 되돌리고 다시 익힌 뒤 재시험을 보게 해요';
-      if (!confirm(`${shortName(n)}의 ${C(a.idx).h}(${hunum(C(a.idx))}) 인정을 취소할까요?\n${what}.`)) return;
-      if (!unacceptAnswer(st, a)) { alert(unacceptReason(st, a)); return; }
-      if (n === user) save(); else lsSet(stateKey(n), JSON.stringify(st));
+      const j = +b.dataset.unacc;
+      const a0 = (n === user ? S : loadState(n)).activity[j];
+      if (!a0 || a0.type !== 'accept') return;
+      const what = a0.kind === 'level' ? '아는 한자에서 빼고 공부할 한자에 넣어요' : '틀린 답으로 되돌리고 다시 익힌 뒤 재시험을 보게 해요';
+      if (!confirm(`${shortName(n)}의 ${C(a0.idx).h}(${hunum(C(a0.idx))}) 인정을 취소할까요?\n${what}.`)) return;
+      const why = unacceptReason(n === user ? S : loadState(n), a0);
+      if (why) { alert(why); return; }
+      teacherDo(n, () => {
+        const st = n === user ? S : loadState(n);
+        const a = st.activity[j];
+        if (!a || a.type !== 'accept' || a.idx !== a0.idx || a.undone || !unacceptAnswer(st, a)) return;
+        if (n === user) save(); else lsSet(stateKey(n), JSON.stringify(st));
+      });
       renderTeacher();
     }));
     $app.querySelectorAll('[data-acc], [data-rej]').forEach((b) => b.addEventListener('click', () => {
       const n = b.dataset.st;
-      const st = n === user ? S : loadState(n);
-      const k = +(b.dataset.acc ?? b.dataset.rej);
-      const q = st.pending[k];
-      st.pending.splice(k, 1);
-      if (b.dataset.acc !== undefined) acceptAnswer(st, q);
-      lsSet(stateKey(n), JSON.stringify(st));
+      const q0 = ((n === user ? S : loadState(n)).pending || [])[+(b.dataset.acc ?? b.dataset.rej)];
+      if (!q0) return;
+      const acc = b.dataset.acc !== undefined;
+      teacherDo(n, () => {
+        const st = n === user ? S : loadState(n);
+        const k = (st.pending || []).findIndex((q) => q.idx === q0.idx && q.kind === q0.kind && q.grade === q0.grade);
+        if (k < 0) return;
+        const q = st.pending.splice(k, 1)[0];
+        if (acc) acceptAnswer(st, q);
+        if (n === user) save(); else lsSet(stateKey(n), JSON.stringify(st));
+      });
       renderTeacher();
     }));
     // 비밀번호 초기화·학생 삭제 (한 명 또는 고른 학생 모두)
@@ -3059,14 +3115,14 @@
       const pw = prompt(`${who}의 새 비밀번호를 입력하세요 (4글자 이상)${names.length > 1 ? '\n고른 학생 모두 같은 비밀번호로 바뀌어요.' : ''}`);
       if (pw === null) return;
       if (pw.length < 4) { alert('4글자 이상으로 입력해 주세요.'); return; }
-      names.forEach((n) => setPassword(n, pw));
+      names.forEach((n) => teacherDo(n, () => setPassword(n, pw)));
       alert(`${who}의 비밀번호를 바꿨어요.`);
     };
     const delStudents = (names) => {
       const who = names.length === 1 ? shortName(names[0]) : `${names.map(shortName).join(', ')} (${names.length}명)`;
       if (!confirm(`${who}의 모든 학습 기록을 지우고 학생을 삭제할까요? 되돌릴 수 없어요.`)) return;
       if (names.length > 1 && !confirm(`정말 ${names.length}명을 모두 삭제할까요?`)) return;
-      names.forEach((n) => { removeUser(n); if (n === user) logout(); });
+      names.forEach((n) => { teacherDo(n, () => removeUser(n)); if (n === user) logout(); });
       teacherOpen = null;
       renderTeacher();
     };
@@ -3182,10 +3238,15 @@
 
   // 다른 기기에서 먼저 바뀐 기록이 있어 이 기기의 저장을 멈추고 서버 기록을 받아 온 경우
   cloud.onConflict((name) => {
-    if (name !== user) return;
+    if (name !== user) {
+      redoTeacherOps(name);
+      if (onScreen() === 'teacher' && teacherOk) renderTeacher();
+      return;
+    }
     stopTimer();
     session = null;
     restoreUser();
+    redoTeacherOps(name);
     alert('다른 기기에서 공부한 기록이 있어서 그 기록으로 바꿨어요.');
     location.hash = '#/';
     route();
