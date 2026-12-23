@@ -163,13 +163,24 @@
   let user = null;
   let S = blankState();
   let justEntered = true; // 앱을 막 열었거나 입장한 참 (지난 급수 복습을 띄울지 볼 때)
+  // 이 화면이 읽어 온(또는 마지막으로 저장한) 학생 기록 그대로의 글자. 같은 기기의 다른 탭·창이
+  // 기록을 바꿨는지 알아볼 때 써요. (어제 열어 둔 탭이 오늘 다른 탭에서 한 학습을 덮어쓰지 않게)
+  let lastRaw = null;
   function restoreUser() {
     user = lsGet(CURRENT_KEY);
     if (user && (!users().includes(user) || !hasPassword(user))) user = null;
     S = user ? loadState(user) : blankState();
+    lastRaw = user ? lsGet(stateKey(user)) : null;
   }
+  // 다른 탭·창(또는 서버에서 받아 온 기록)으로 저장된 기록이 이 화면이 가진 것보다 새것이면 다시 읽어요.
+  function isStale() { return !!user && lsGet(stateKey(user)) !== lastRaw; }
   function save() {
-    if (user) lsSet(stateKey(user), JSON.stringify(S));
+    if (!user) return;
+    const k = stateKey(user);
+    // 옛 기록으로 새 기록을 덮어쓰지 않아요: 다른 곳에서 바뀌었으면 새 기록을 불러와요.
+    if (isStale()) { restoreUser(); return; }
+    lsSet(k, JSON.stringify(S));
+    lastRaw = lsGet(k);
   }
   function addUser(name) {
     const list = users();
@@ -190,6 +201,7 @@
     user = name;
     lsSet(CURRENT_KEY, name);
     S = loadState(name);
+    lastRaw = lsGet(stateKey(name));
     session = null;
     listGrade = null;
     teacherOk = false;
@@ -198,6 +210,7 @@
     user = null;
     lsDel(CURRENT_KEY);
     S = blankState();
+    lastRaw = null;
     session = null;
   }
   // 랭킹: '이미 아는 한자'가 많은 순서 (같으면 공부한 한자가 많은 순서). 시험용 이름과 선생님은 빼요.
@@ -3165,6 +3178,7 @@
 
   /* ================= 라우터 ================= */
   function route() {
+    if (isStale()) restoreUser();
     const hash = location.hash.replace(/^#\/?/, '');
     const parts = hash.split('/').filter(Boolean);
     document.getElementById('today-label').textContent = koDate(today());
@@ -3232,6 +3246,18 @@
     }
   }
   document.addEventListener('visibilitychange', refresh);
+  // 같은 기기의 다른 탭·창에서 기록이 바뀌면 이 화면도 새 기록으로 바꿔요.
+  function followOtherTab() {
+    const was = user;
+    restoreUser();
+    if (user !== was) { stopTimer(); session = null; location.hash = '#/'; route(); return; }
+    if (!busyScreens.includes(onScreen())) route();
+  }
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === CURRENT_KEY || e.key === USERS_KEY || e.key === PW_KEY) { followOtherTab(); return; }
+    if (user && e.key === stateKey(user) && isStale()) followOtherTab();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isStale()) followOtherTab(); });
   window.addEventListener('focus', () => { if (Date.now() - lastRefresh > 5000) refresh(); });
   // 켜 둔 채로 두는 교실 컴퓨터도 1분마다 새 기록을 확인해요.
   setInterval(() => { if (user) refresh(); }, 60000);
