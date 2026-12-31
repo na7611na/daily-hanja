@@ -323,6 +323,8 @@
   function syncPhase() {
     // 예전에 선생님 인정으로 100점이 되었는데 넘어가지 못한 기록도 고쳐요
     if (checkExamPass(S)) save();
+    // 다시 볼 한자를 모두 익혔는데 '다시 보기' 단계에 머물러 있으면 재시험 차례로 넘겨요
+    if (S.phase === 'relearn' && !(S.relearn || []).length) { S.phase = 'exam'; save(); }
     // 학습 중에 새로고침하거나 나갔다 와서 session이 없어도, 하다 만 학습(1단계에서 이미 '배움'으로 기록)이
     // 있으면 끝날 때까지 기다려요. 확인하기·어휘 탐정을 틀리면 그 한자를 다시 배워야 하니까요.
     if (S.phase === 'study' && !queueLeft() && !(session && session.type !== 'review') && !storedSession('lesson') && !storedSession('extra')) {
@@ -733,7 +735,7 @@
     } else if (session.type === 'extra') {
       logActivity({ type: 'lesson', idx: session.plan.newIdx, extra: true, ...quiz });
     } else if (session.type === 'relearn') {
-      logActivity({ type: 'relearn', list: S.relearn.slice(), ...quiz });
+      logActivity({ type: 'relearn', list: [...new Set(session.steps.filter((x) => x.kind === 'learn').map((x) => x.idx))], ...quiz });
       // 완전 학습: 확인하기·어휘 탐정을 틀린 한자는 1~5단계를 한 번 더, 모두 맞혀야 재시험
       S.relearn = S.relearn.filter((x) => (session.failedIdx || []).includes(x));
       if (!S.relearn.length) S.phase = 'exam';
@@ -758,6 +760,12 @@
       if (['lesson', 'extra'].includes(session.type) && S.phase === 'study') S.redo = (S.redo || []).filter((r) => r.idx !== i).concat([{ idx: i, date: session.date }]);
     }
     if (!ok && session.type === 'relearn' && (st.kind === 'check' || st.kind === 'infer')) session.failedIdx = [...new Set((session.failedIdx || []).concat([i]))];
+    // 틀린 한자 다시 보기: 한 자의 1~5단계를 모두 맞히면(마지막 단계가 어휘 탐정) 그 자리에서 다 익힌 것으로 적어요.
+    // 여러 자를 하루에 다 끝내지 못하고 나가도, 다음 날에는 아직 못 익힌 한자만 다시 나와요.
+    if (ok && session.type === 'relearn' && st.kind === 'infer' && !(session.failedIdx || []).includes(i) && S.relearn.includes(i)) {
+      S.relearn = S.relearn.filter((x) => x !== i);
+      if (!S.relearn.length && S.phase === 'relearn') S.phase = 'exam';
+    }
     save();
   }
 
