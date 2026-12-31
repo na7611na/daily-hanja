@@ -6,6 +6,13 @@
   <title>매일 한자</title>
   <meta name="description" content="평일 아침 5분, 하루 한 자씩 뜻과 음을 익히는 한자 학습 앱">
   <meta name="theme-color" content="#ff7a59">
+  <!-- 태블릿·휴대폰에 앱으로 설치 (크롬 '앱 설치' / '홈 화면에 추가') -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="매일 한자">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@500;700&display=swap" rel="stylesheet">
@@ -15,7 +22,7 @@
   <header class="topbar">
     <a href="#/" class="brand"><span class="brand-mark">漢</span> 매일 한자</a>
     <span class="top-right">
-      <span class="who-row"><button class="who" id="who" hidden></button><button class="logout" id="logout" hidden>로그아웃</button></span>
+      <span class="who-row"><button class="who" id="who" hidden></button><button class="install" id="install" hidden>📲 앱 설치</button><button class="logout" id="logout" hidden>로그아웃</button></span>
       <span class="today" id="today-label"></span>
     </span>
   </header>
@@ -29,6 +36,7 @@
     <a href="#/settings" data-tab="settings"><span class="tab-ico">⚙️</span>설정</a>
   </nav>
 
+  <script src="js/install.js"></script>
   <script src="js/cloud.js"></script>
   <script src="js/data.js"></script>
   <script src="js/hunum.js"></script>
