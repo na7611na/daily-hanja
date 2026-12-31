@@ -2665,6 +2665,10 @@
           <div class="txt"><b>읽어 주는 소리 확인</b><div class="small muted">카드를 눌러도 소리가 안 나면 눌러 보세요.</div></div>
           <button class="btn ghost" id="tts-check">🔊 확인</button>
         </div>
+        <div class="setting" id="inst-row">
+          <div class="txt"><b>📲 태블릿에 앱으로 설치</b><div class="small muted" id="inst-help"></div></div>
+          <button class="btn ghost" id="inst-btn" hidden>설치</button>
+        </div>
         <div class="setting">
           <div class="txt"><b>학습 기록 초기화</b><div class="small muted">${esc(user)}의 배운 한자, 글짓기, 시험 기록이 모두 지워져요.</div></div>
           <button class="btn ghost" id="reset">초기화</button>
@@ -2727,6 +2731,21 @@
       fb('비밀번호를 바꿨어요.', true);
     });
     document.getElementById('tts-check').addEventListener('click', () => { speak('가르칠 교, 학교 교'); openTtsHelp(); });
+    // 앱으로 설치: 크롬이 설치 창을 띄울 수 있으면 단추로, 아니면 메뉴에서 설치하는 방법을 알려 줘요
+    const instRow = () => {
+      const help = document.getElementById('inst-help');
+      const btn = document.getElementById('inst-btn');
+      if (!help || !btn) return;
+      const I = window.Install;
+      if (I && I.installed()) { help.textContent = '지금 설치한 앱으로 열었어요.'; btn.hidden = true; return; }
+      btn.hidden = !(I && I.can());
+      help.innerHTML = btn.hidden
+        ? '크롬 오른쪽 위 <b>⋮</b> 메뉴에서 <b>\'앱 설치\'</b>나 <b>\'홈 화면에 추가\'</b>를 누르면, 홈 화면에 아이콘이 생겨 앱처럼 열 수 있어요.'
+        : '누르면 홈 화면에 \'매일 한자\' 아이콘이 생겨요. 주소창 없이 앱처럼 열려요.';
+    };
+    instRow();
+    if (window.Install) window.Install.onChange(instRow);
+    document.getElementById('inst-btn').addEventListener('click', () => window.Install && window.Install.prompt());
     document.getElementById('reset').addEventListener('click', () => {
       if (confirm(`정말 ${user}의 모든 학습 기록을 지울까요? 되돌릴 수 없어요.`)) {
         S = blankState();
